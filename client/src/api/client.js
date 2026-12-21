@@ -20,7 +20,12 @@ export const setSessionExpiredHandler = (fn) => {
 
 export class ApiError extends Error {
   constructor(status, body) {
-    super(body?.error?.message || `Request failed (${status})`);
+    super(
+      body?.error?.message ||
+        ([502, 503, 504].includes(status)
+          ? 'The server is unavailable right now. Please try again in a moment.'
+          : `Request failed (${status})`),
+    );
     this.status = status;
     this.code = body?.error?.code;
     this.details = body?.error?.details;
