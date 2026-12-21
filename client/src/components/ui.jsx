@@ -198,7 +198,7 @@ export function ScoreRing({ score, size = 88, label }) {
           {score ?? '–'}
         </text>
       </svg>
-      {label && <span className="mt-1 text-xs font-medium text-slate-500 capitalize">{label}</span>}
+      {label && <span className="mt-1 text-xs font-medium text-slate-500">{label}</span>}
     </div>
   );
 }

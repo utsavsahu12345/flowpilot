@@ -76,7 +76,11 @@ function Suggestions({ run, plan }) {
                   <Badge tone={SEVERITY_TONE[s.priority]}>{s.priority} priority</Badge>
                 </div>
                 <p className="mt-1 text-sm text-slate-600">{s.detail}</p>
-                {s.impact && <p className="mt-2 text-xs text-emerald-700">Impact: {s.impact}</p>}
+                {s.impact && (
+                  <p className="mt-2 text-xs text-slate-500">
+                    <span className="font-medium text-slate-700">Impact:</span> {s.impact}
+                  </p>
+                )}
               </li>
             ))}
           </ul>
@@ -207,13 +211,17 @@ export default function RunReport({ run, plan }) {
           <div className="flex items-center gap-4">
             <ScoreRing score={r.overallScore} size={104} />
             <div>
-              <p className="text-sm text-slate-500">Overall score · grade {r.grade}</p>
-              <p className="text-xs text-slate-400">Audited {formatDateTime(run.finishedAt)} · {r.crawler.pagesCrawled} pages · {Math.round(run.durationMs / 100) / 10}s</p>
+              <p className="text-sm font-medium text-slate-900">Overall score</p>
+              <p className="text-sm text-slate-500">Grade {r.grade}</p>
+              <p className="mt-1 text-xs whitespace-nowrap text-slate-400">{formatDateTime(run.finishedAt)}</p>
+              <p className="text-xs whitespace-nowrap text-slate-400">
+                {r.crawler.pagesCrawled} pages · {Math.round(run.durationMs / 100) / 10}s
+              </p>
             </div>
           </div>
           <div className="grid grid-cols-4 gap-2 sm:gap-4">
             {Object.entries(r.categories).map(([k, v]) => (
-              <ScoreRing key={k} score={v.score} size={64} label={k} />
+              <ScoreRing key={k} score={v.score} size={64} label={CATEGORY_LABEL[k] || k} />
             ))}
           </div>
         </div>

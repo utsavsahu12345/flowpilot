@@ -121,10 +121,12 @@ export default function Billing() {
               </Button>
             );
           } else if (p.id === 'free') {
-            action = (
-              <Button variant="secondary" className="w-full" disabled={!hasPaidSub || busy} onClick={() => setConfirmCancel(true)}>
-                {hasPaidSub ? 'Downgrade to Free' : '—'}
+            action = hasPaidSub ? (
+              <Button variant="secondary" className="w-full" disabled={busy} onClick={() => setConfirmCancel(true)}>
+                Downgrade to Free
               </Button>
+            ) : (
+              <p className="py-2 text-center text-sm text-slate-400">Always free</p>
             );
           } else if (hasPaidSub) {
             action = (
@@ -145,7 +147,10 @@ export default function Billing() {
                 <h2 className="text-lg font-semibold">{p.name}</h2>
                 {current && <Badge tone="indigo">Current</Badge>}
               </div>
-              <p className="mt-2 text-3xl font-bold">{p.priceLabel}</p>
+              <p className="mt-2 flex items-baseline gap-1">
+                <span className="text-3xl font-semibold tracking-tight text-slate-900">{p.priceLabel.replace('/mo', '')}</span>
+                {p.priceLabel.endsWith('/mo') && <span className="text-sm text-slate-500">/ month</span>}
+              </p>
               <ul className="mt-4 flex-1 space-y-2 text-sm text-slate-600">
                 {FEATURES[p.id].map((f) => (
                   <li key={f} className="flex gap-2">

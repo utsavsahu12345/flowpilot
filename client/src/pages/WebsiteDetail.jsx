@@ -7,7 +7,9 @@ import { keys, useDeleteWebsite, useRunNow, useToggleWebsite, useUpdateWebsite }
 import WebsiteFormModal from '../components/WebsiteFormModal.jsx';
 import RunReport from '../components/RunReport.jsx';
 import { Alert, Badge, Button, Card, EmptyState, ErrorState, Modal, PageHeader, RunStatusBadge, Skeleton } from '../components/ui.jsx';
-import { formatDateTime, intervalLabel, scoreColor, timeAgo } from '../lib/format.js';
+import { formatDateTime, intervalLabel, timeAgo } from '../lib/format.js';
+import { healthOf, ScoreValue, StatusBadge } from '../components/health.jsx';
+import { SiteAvatar } from './Websites.jsx';
 
 const inFlight = (s) => s === 'queued' || s === 'running';
 
@@ -69,9 +71,15 @@ export default function WebsiteDetail() {
         ← All websites
       </Link>
       <PageHeader
-        title={w.name}
+        title={
+          <span className="flex items-center gap-3">
+            <SiteAvatar host={w.host} />
+            <span className="truncate">{w.name}</span>
+            <StatusBadge {...healthOf(w)} />
+          </span>
+        }
         subtitle={
-          <span className="flex flex-wrap items-center gap-2">
+          <span className="flex flex-wrap items-center gap-2 sm:pl-[52px]">
             <a href={w.url} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline">
               {w.url}
             </a>
@@ -153,7 +161,7 @@ export default function WebsiteDetail() {
                         {r.attempts > 1 ? ` · ${r.attempts} attempts` : ''}
                       </p>
                     </div>
-                    {r.status === 'succeeded' ? <span className={`text-lg font-semibold ${scoreColor(r.score)}`}>{r.score}</span> : <RunStatusBadge status={r.status} />}
+                    {r.status === 'succeeded' ? <ScoreValue score={r.score} /> : <RunStatusBadge status={r.status} />}
                   </button>
                 </li>
               ))}
