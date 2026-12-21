@@ -1,9 +1,10 @@
 process.env.NODE_ENV = 'test';
 process.env.JWT_ACCESS_SECRET = 'test-access-secret-0123456789abcdef';
-process.env.STRIPE_SECRET_KEY = 'sk_test_dummy';
-process.env.STRIPE_WEBHOOK_SECRET = 'whsec_test_secret';
-process.env.STRIPE_PRICE_PRO = 'price_pro_test';
-process.env.STRIPE_PRICE_BUSINESS = 'price_business_test';
+process.env.RAZORPAY_KEY_ID = 'rzp_test_dummy';
+process.env.RAZORPAY_KEY_SECRET = 'rzp_key_secret_test';
+process.env.RAZORPAY_WEBHOOK_SECRET = 'rzp_webhook_secret_test';
+process.env.RAZORPAY_PLAN_PRO = 'plan_pro_test';
+process.env.RAZORPAY_PLAN_BUSINESS = 'plan_business_test';
 process.env.AI_PROVIDER = 'mock';
 process.env.RUN_WORKER = 'false';
 process.env.CLIENT_URL = 'http://localhost:5173';

@@ -27,8 +27,9 @@ router.get('/auth/me', requireAuth, authC.me);
 // Billing (webhook is mounted separately in app.js with a raw body parser)
 router.get('/billing/plans', billC.plans);
 router.post('/billing/checkout', requireAuth, validate(s.checkoutSchema), billC.checkout);
-router.post('/billing/portal', requireAuth, billC.portal);
-router.post('/billing/sync-session', requireAuth, validate(s.syncSessionSchema), billC.syncSession);
+router.post('/billing/verify', requireAuth, validate(s.verifySchema), billC.verify);
+router.post('/billing/change-plan', requireAuth, validate(s.checkoutSchema), billC.changePlan);
+router.post('/billing/cancel', requireAuth, validate(s.cancelSchema), billC.cancel);
 
 // Websites + runs
 router.get('/websites', requireAuth, siteC.list);

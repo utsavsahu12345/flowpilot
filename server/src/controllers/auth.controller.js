@@ -55,5 +55,5 @@ export async function resetPassword(req, res) {
 }
 
 export async function me(req, res) {
-  res.json({ user: req.user.toPublic(), plans: publicPlans(), billingEnabled: Boolean(env.STRIPE_SECRET_KEY) });
+  res.json({ user: req.user.toPublic(), plans: publicPlans(), billingEnabled: Boolean(env.RAZORPAY_KEY_ID) });
 }

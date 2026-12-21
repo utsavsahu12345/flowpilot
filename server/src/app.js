@@ -20,7 +20,7 @@ export function createApp() {
   app.use(cors({ origin: origins, credentials: true }));
   app.use(pinoHttp({ logger, autoLogging: { ignore: (req) => req.url === '/api/health' } }));
 
-  // Stripe needs the exact raw bytes to verify the signature: mount before express.json().
+  // Razorpay signs the exact raw bytes; verify them: mount before express.json().
   app.post('/api/billing/webhook', express.raw({ type: 'application/json', limit: '1mb' }), webhook);
 
   app.use(express.json({ limit: '100kb' }));

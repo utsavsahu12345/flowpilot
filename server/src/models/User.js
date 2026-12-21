@@ -3,8 +3,8 @@ import mongoose from 'mongoose';
 const subscriptionSchema = new mongoose.Schema(
   {
     id: String,
-    status: String, // active | trialing | past_due | canceled | incomplete | unpaid
-    priceId: String,
+    status: String, // Razorpay: created | authenticated | active | pending | halted | cancelled | completed | expired
+    planId: String, // Razorpay plan id
     currentPeriodEnd: Date,
     cancelAtPeriodEnd: { type: Boolean, default: false },
     pastDueSince: Date,
@@ -20,13 +20,14 @@ const userSchema = new mongoose.Schema(
     role: { type: String, enum: ['user', 'admin'], default: 'user' },
     disabled: { type: Boolean, default: false },
     plan: { type: String, enum: ['free', 'pro', 'business'], default: 'free' },
-    stripeCustomerId: { type: String, index: true, sparse: true },
     subscription: { type: subscriptionSchema, default: undefined },
-    // Monotonic Stripe event timestamp, so an older event never overwrites newer state.
+    // When billing state was last synced from Razorpay.
     billingSyncedAt: Date,
   },
   { timestamps: true }
 );
+
+userSchema.index({ 'subscription.id': 1 }, { sparse: true });
 
 userSchema.methods.toPublic = function toPublic() {
   return {

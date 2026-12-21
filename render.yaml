@@ -25,13 +25,15 @@ services:
         sync: false
       - key: CLIENT_URL
         sync: false
-      - key: STRIPE_SECRET_KEY
+      - key: RAZORPAY_KEY_ID
         sync: false
-      - key: STRIPE_WEBHOOK_SECRET
+      - key: RAZORPAY_KEY_SECRET
         sync: false
-      - key: STRIPE_PRICE_PRO
+      - key: RAZORPAY_WEBHOOK_SECRET
         sync: false
-      - key: STRIPE_PRICE_BUSINESS
+      - key: RAZORPAY_PLAN_PRO
+        sync: false
+      - key: RAZORPAY_PLAN_BUSINESS
         sync: false
       - key: GEMINI_API_KEY
         sync: false

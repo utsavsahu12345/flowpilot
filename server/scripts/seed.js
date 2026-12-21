@@ -1,8 +1,8 @@
 /**
  * Creates the reviewer accounts (idempotent: safe to run many times).
  *   admin@flowpilot.dev / Admin@12345   role admin
- *   demo@flowpilot.dev  / Demo@12345    Free plan, use it to test Stripe checkout
- *   pro@flowpilot.dev   / Pro@12345     complimentary Pro (no Stripe sub) to see AI suggestions
+ *   demo@flowpilot.dev  / Demo@12345    Free plan, use it to test Razorpay checkout
+ *   pro@flowpilot.dev   / Pro@12345     complimentary Pro (no Razorpay sub) to see AI suggestions
  */
 import { env } from '../src/config/env.js';
 import { connectDb, disconnectDb } from '../src/config/db.js';

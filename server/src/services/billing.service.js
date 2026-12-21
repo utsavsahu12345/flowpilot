@@ -1,4 +1,5 @@
-import Stripe from 'stripe';
+import crypto from 'node:crypto';
+import Razorpay from 'razorpay';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
 import { WebhookEvent } from '../models/WebhookEvent.js';
@@ -7,107 +8,115 @@ import { sendMail } from './email/mailer.js';
 import { badRequest, conflict, HttpError } from '../utils/httpError.js';
 import { logger } from '../utils/logger.js';
 
-let stripeClient;
-export function getStripe() {
-  if (!stripeClient) {
-    if (!env.STRIPE_SECRET_KEY || !env.STRIPE_SECRET_KEY.startsWith('sk_test_')) {
-      throw new HttpError(503, 'Billing is not configured (a Stripe *test* secret key is required)', 'BILLING_NOT_CONFIGURED');
+/**
+ * Billing with Razorpay Subscriptions in TEST mode.
+ * Flow: server creates a subscription -> browser pays in Razorpay Checkout (embedded form) ->
+ * server verifies the payment signature -> webhooks keep state in sync from then on.
+ */
+let client;
+export function getRazorpay() {
+  if (!client) {
+    if (!env.RAZORPAY_KEY_ID.startsWith('rzp_test_') || !env.RAZORPAY_KEY_SECRET) {
+      throw new HttpError(503, 'Billing is not configured (Razorpay *test* keys are required)', 'BILLING_NOT_CONFIGURED');
     }
-    stripeClient = new Stripe(env.STRIPE_SECRET_KEY, { maxNetworkRetries: 2, timeout: 20000 });
+    client = new Razorpay({ key_id: env.RAZORPAY_KEY_ID, key_secret: env.RAZORPAY_KEY_SECRET });
   }
-  return stripeClient;
+  return client;
 }
-export function setStripeClient(c) {
-  stripeClient = c;
+export function setRazorpayClient(c) {
+  client = c;
 }
 
-export const priceForPlan = (planId) =>
-  ({ pro: env.STRIPE_PRICE_PRO, business: env.STRIPE_PRICE_BUSINESS })[planId] || null;
+export const rzpPlanFor = (planId) =>
+  ({ pro: env.RAZORPAY_PLAN_PRO, business: env.RAZORPAY_PLAN_BUSINESS })[planId] || null;
 
-export function planForPrice(priceId) {
-  if (priceId && priceId === env.STRIPE_PRICE_PRO) return 'pro';
-  if (priceId && priceId === env.STRIPE_PRICE_BUSINESS) return 'business';
+export function appPlanFor(rzpPlanId) {
+  if (rzpPlanId && rzpPlanId === env.RAZORPAY_PLAN_PRO) return 'pro';
+  if (rzpPlanId && rzpPlanId === env.RAZORPAY_PLAN_BUSINESS) return 'business';
   return null;
 }
 
-const PAID_STATUSES = new Set(['active', 'trialing', 'past_due']); // past_due = Stripe dunning grace
+// authenticated = mandate set, first charge due; pending = a charge failed and Razorpay is
+// retrying (grace period). Both keep the paid plan.
+const PAID = new Set(['authenticated', 'active', 'pending']);
+const ENDED = new Set(['halted', 'cancelled', 'completed', 'expired']);
 
-async function ensureCustomer(user) {
-  if (user.stripeCustomerId) return user.stripeCustomerId;
-  const customer = await getStripe().customers.create({
-    email: user.email,
-    name: user.name || undefined,
-    metadata: { userId: String(user._id) },
-  });
-  await User.updateOne({ _id: user._id, stripeCustomerId: null }, { $set: { stripeCustomerId: customer.id } });
-  const fresh = await User.findById(user._id);
-  return fresh.stripeCustomerId;
+/** Constant-time HMAC-SHA256 check (hex). */
+export function verifyHmac(payload, signature, secret) {
+  if (!signature || !secret) return false;
+  const expected = crypto.createHmac('sha256', secret).update(payload).digest('hex');
+  const a = Buffer.from(expected);
+  const b = Buffer.from(String(signature));
+  return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-export async function createCheckoutSession(user, planId) {
-  const price = priceForPlan(planId);
-  if (!price) throw badRequest('Unknown plan', 'UNKNOWN_PLAN');
-  if (user.subscription && PAID_STATUSES.has(user.subscription.status)) {
-    throw conflict('You already have a subscription. Use "Manage billing" to change plans.', 'ALREADY_SUBSCRIBED');
+const apiError = (err) => {
+  const msg = err?.error?.description || err?.message || 'Payment provider error';
+  return new HttpError(502, `Razorpay: ${msg}`, 'BILLING_PROVIDER_ERROR');
+};
+
+export async function createCheckout(user, planId) {
+  const rzpPlan = rzpPlanFor(planId);
+  if (!rzpPlan) throw badRequest('Unknown plan', 'UNKNOWN_PLAN');
+  if (user.subscription && PAID.has(user.subscription.status)) {
+    throw conflict('You already have an active subscription. Use "Change plan" instead.', 'ALREADY_SUBSCRIBED');
   }
-  const customer = await ensureCustomer(user);
-  const session = await getStripe().checkout.sessions.create({
-    mode: 'subscription',
-    customer,
-    client_reference_id: String(user._id),
-    line_items: [{ price, quantity: 1 }],
-    subscription_data: { metadata: { userId: String(user._id) } },
-    success_url: `${env.CLIENT_URL}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-    cancel_url: `${env.CLIENT_URL}/billing?checkout=cancelled`,
-  });
-  return { url: session.url };
-}
-
-export async function createPortalSession(user) {
-  if (!user.stripeCustomerId) throw badRequest('No billing account yet; choose a plan first', 'NO_CUSTOMER');
-  const session = await getStripe().billingPortal.sessions.create({
-    customer: user.stripeCustomerId,
-    return_url: `${env.CLIENT_URL}/billing`,
-  });
-  return { url: session.url };
+  let sub;
+  try {
+    sub = await getRazorpay().subscriptions.create({
+      plan_id: rzpPlan,
+      total_count: 120, // monthly for up to 10 years; cancel any time
+      customer_notify: 1,
+      notes: { userId: String(user._id), plan: planId },
+    });
+  } catch (err) {
+    throw apiError(err);
+  }
+  // Remember the pending subscription so webhooks/verification can map it to this user.
+  await User.updateOne(
+    { _id: user._id },
+    { $set: { subscription: { id: sub.id, status: sub.status, planId: rzpPlan, cancelAtPeriodEnd: false } } }
+  );
+  return {
+    keyId: env.RAZORPAY_KEY_ID,
+    subscriptionId: sub.id,
+    plan: planId,
+    name: 'FlowPilot',
+    prefill: { email: user.email, name: user.name || '' },
+  };
 }
 
 /**
- * Pulls the subscription's *current* state from Stripe and writes it to the user.
- * Because we always re-fetch instead of trusting the event payload, events arriving out of
- * order or twice converge on the same final state.
+ * Pulls the subscription's *current* state from Razorpay and writes it to the user. Because we
+ * always re-fetch instead of trusting the event payload, out-of-order or repeated events
+ * converge on the same final state.
  */
 export async function syncSubscription(subscriptionId) {
-  const stripe = getStripe();
-  const sub = await stripe.subscriptions.retrieve(subscriptionId);
-  const customerId = typeof sub.customer === 'string' ? sub.customer : sub.customer.id;
-  let user = await User.findOne({ stripeCustomerId: customerId });
-  if (!user && sub.metadata?.userId) user = await User.findById(sub.metadata.userId);
+  const sub = await getRazorpay().subscriptions.fetch(subscriptionId);
+  let user = await User.findOne({ 'subscription.id': sub.id });
+  if (!user && sub.notes?.userId) user = await User.findById(sub.notes.userId);
   if (!user) {
-    logger.warn({ subscriptionId, customerId }, 'subscription for unknown user');
+    logger.warn({ subscriptionId }, 'subscription for unknown user');
     return null;
   }
-  // Ignore a stale cancelled subscription if the user already moved to a different one.
-  if (user.subscription?.id && user.subscription.id !== sub.id && !PAID_STATUSES.has(sub.status)) {
-    return user;
-  }
+  // A late event for an old, ended subscription must not clobber a newer one.
+  if (user.subscription?.id && user.subscription.id !== sub.id && !PAID.has(sub.status)) return user;
 
-  const item = sub.items?.data?.[0];
-  const priceId = item?.price?.id;
-  const periodEnd = item?.current_period_end ?? sub.current_period_end;
-  const pricePlan = planForPrice(priceId);
-  const newPlan = PAID_STATUSES.has(sub.status) && pricePlan ? pricePlan : sub.status === 'incomplete' ? user.plan : 'free';
+  const mapped = appPlanFor(sub.plan_id);
+  let newPlan = user.plan;
+  if (PAID.has(sub.status) && mapped) newPlan = mapped;
+  else if (ENDED.has(sub.status)) newPlan = 'free';
+  // 'created' (checkout opened but not paid) leaves the plan unchanged.
+
   const previousPlan = user.plan;
-
-  user.stripeCustomerId = customerId;
   user.plan = newPlan;
   user.subscription = {
     id: sub.id,
     status: sub.status,
-    priceId,
-    currentPeriodEnd: periodEnd ? new Date(periodEnd * 1000) : undefined,
-    cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end),
-    pastDueSince: sub.status === 'past_due' ? user.subscription?.pastDueSince || new Date() : undefined,
+    planId: sub.plan_id,
+    currentPeriodEnd: sub.current_end ? new Date(sub.current_end * 1000) : undefined,
+    cancelAtPeriodEnd: ENDED.has(sub.status) ? false : Boolean(user.subscription?.id === sub.id && user.subscription?.cancelAtPeriodEnd),
+    pastDueSince: sub.status === 'pending' ? user.subscription?.pastDueSince || new Date() : undefined,
   };
   user.billingSyncedAt = new Date();
   await user.save();
@@ -119,82 +128,103 @@ export async function syncSubscription(subscriptionId) {
   return user;
 }
 
-function subscriptionIdFromInvoice(invoice) {
-  return (
-    invoice.subscription ||
-    invoice.parent?.subscription_details?.subscription ||
-    invoice.lines?.data?.[0]?.parent?.subscription_item_details?.subscription ||
-    null
-  );
+/** Called by the browser after Razorpay Checkout succeeds. Signature = HMAC(payment_id|subscription_id, key_secret). */
+export async function verifyCheckout(user, { razorpay_payment_id, razorpay_subscription_id, razorpay_signature }) {
+  const ok = verifyHmac(`${razorpay_payment_id}|${razorpay_subscription_id}`, razorpay_signature, env.RAZORPAY_KEY_SECRET);
+  if (!ok) throw badRequest('Payment signature verification failed', 'BAD_SIGNATURE');
+  if (user.subscription?.id !== razorpay_subscription_id) throw badRequest('Subscription does not belong to you', 'SUBSCRIPTION_MISMATCH');
+  await syncSubscription(razorpay_subscription_id);
+  return (await User.findById(user._id)).toPublic();
+}
+
+export async function changePlan(user, planId) {
+  const rzpPlan = rzpPlanFor(planId);
+  if (!rzpPlan) throw badRequest('Unknown plan', 'UNKNOWN_PLAN');
+  if (!user.subscription || !PAID.has(user.subscription.status)) throw badRequest('No active subscription to change', 'NO_SUBSCRIPTION');
+  if (user.subscription.planId === rzpPlan) throw badRequest('You are already on this plan', 'SAME_PLAN');
+  try {
+    await getRazorpay().subscriptions.update(user.subscription.id, { plan_id: rzpPlan, schedule_change_at: 'now', customer_notify: 1 });
+  } catch (err) {
+    throw apiError(err);
+  }
+  await syncSubscription(user.subscription.id);
+  return (await User.findById(user._id)).toPublic();
+}
+
+/** atPeriodEnd=true keeps the plan until the paid period ends; false downgrades right away. */
+export async function cancelSubscription(user, { atPeriodEnd = true } = {}) {
+  if (!user.subscription || !PAID.has(user.subscription.status)) throw badRequest('No active subscription', 'NO_SUBSCRIPTION');
+  try {
+    await getRazorpay().subscriptions.cancel(user.subscription.id, atPeriodEnd);
+  } catch (err) {
+    throw apiError(err);
+  }
+  if (atPeriodEnd) await User.updateOne({ _id: user._id }, { $set: { 'subscription.cancelAtPeriodEnd': true } });
+  await syncSubscription(user.subscription.id);
+  return (await User.findById(user._id)).toPublic();
 }
 
 async function processEvent(event) {
-  const obj = event.data.object;
-  switch (event.type) {
-    case 'checkout.session.completed':
-      if (obj.mode === 'subscription' && obj.subscription) {
-        if (obj.customer && obj.client_reference_id) {
-          await User.updateOne(
-            { _id: obj.client_reference_id, stripeCustomerId: null },
-            { $set: { stripeCustomerId: obj.customer } }
-          );
-        }
-        await syncSubscription(typeof obj.subscription === 'string' ? obj.subscription : obj.subscription.id);
-      }
-      break;
-    case 'customer.subscription.created':
-    case 'customer.subscription.updated': // plan changed, cancel scheduled, status change
-    case 'customer.subscription.deleted': // cancelled
-      await syncSubscription(obj.id);
-      break;
-    case 'invoice.paid':
-    case 'invoice.payment_succeeded': {
-      const subId = subscriptionIdFromInvoice(obj);
+  const subEntity = event.payload?.subscription?.entity;
+  const subId = subEntity?.id || event.payload?.payment?.entity?.subscription_id || null;
+  switch (event.event) {
+    case 'subscription.authenticated':
+    case 'subscription.activated': // payment success / first charge
+    case 'subscription.charged': // renewal paid
+    case 'subscription.updated': // plan changed
+    case 'subscription.resumed':
+    case 'subscription.cancelled': // cancelled
+    case 'subscription.completed':
+    case 'subscription.halted': // all retries failed -> free
+    case 'subscription.paused':
       if (subId) await syncSubscription(subId);
       break;
-    }
-    case 'invoice.payment_failed': {
-      const subId = subscriptionIdFromInvoice(obj);
+    case 'subscription.pending': // a renewal charge failed; Razorpay will retry
+    case 'payment.failed': {
       const user = subId ? await syncSubscription(subId) : null;
       if (user) {
         await sendMail({
           to: user.email,
           subject: 'FlowPilot payment failed',
-          text: `We could not charge your card for FlowPilot. Stripe will retry automatically; update your card in "Manage billing" to keep your ${user.plan} plan.`,
+          text: `We could not charge your card for FlowPilot. Razorpay will retry automatically; your ${user.plan} plan stays active meanwhile.`,
         });
       }
       break;
     }
     default:
-      logger.debug({ type: event.type }, 'ignored stripe event');
+      logger.debug({ type: event.event }, 'ignored razorpay event');
   }
 }
 
 /**
- * Webhook entry point. 1) verify the Stripe signature on the raw body, 2) de-duplicate by
- * event id (Stripe delivers at-least-once), 3) process, 4) record the outcome. A processing
- * error returns 500 so Stripe retries later.
+ * Webhook entry point. 1) verify X-Razorpay-Signature = HMAC-SHA256(raw body, webhook secret),
+ * 2) de-duplicate by X-Razorpay-Event-Id (delivery is at-least-once), 3) process, 4) record the
+ * outcome. A processing error returns 500 so Razorpay retries.
  */
-export async function handleWebhook(rawBody, signature) {
-  if (!env.STRIPE_WEBHOOK_SECRET) throw new HttpError(503, 'Webhook secret not configured', 'BILLING_NOT_CONFIGURED');
+export async function handleWebhook(rawBody, signature, eventIdHeader) {
+  if (!env.RAZORPAY_WEBHOOK_SECRET) throw new HttpError(503, 'Webhook secret not configured', 'BILLING_NOT_CONFIGURED');
+  const raw = Buffer.isBuffer(rawBody) ? rawBody.toString('utf8') : String(rawBody || '');
+  if (!verifyHmac(raw, signature, env.RAZORPAY_WEBHOOK_SECRET)) {
+    throw badRequest('Webhook signature verification failed', 'BAD_SIGNATURE');
+  }
   let event;
   try {
-    event = Stripe.webhooks.constructEvent(rawBody, signature, env.STRIPE_WEBHOOK_SECRET);
-  } catch (err) {
-    throw badRequest(`Webhook signature verification failed: ${err.message}`, 'BAD_SIGNATURE');
+    event = JSON.parse(raw);
+  } catch {
+    throw badRequest('Invalid webhook JSON', 'BAD_JSON');
   }
+  const eventId = eventIdHeader || `${event.event}:${event.payload?.subscription?.entity?.id || ''}:${event.created_at}`;
 
   const staleProcessing = new Date(Date.now() - 5 * 60 * 1000);
   let claimed;
   try {
-    await WebhookEvent.create({ eventId: event.id, type: event.type, status: 'processing' });
+    await WebhookEvent.create({ eventId, type: event.event, status: 'processing' });
     claimed = true;
   } catch (err) {
     if (err.code !== 11000) throw err;
-    // Already seen: only re-process if the earlier attempt failed or died mid-way.
     claimed = Boolean(
       await WebhookEvent.findOneAndUpdate(
-        { eventId: event.id, $or: [{ status: 'failed' }, { status: 'processing', updatedAt: { $lt: staleProcessing } }] },
+        { eventId, $or: [{ status: 'failed' }, { status: 'processing', updatedAt: { $lt: staleProcessing } }] },
         { $set: { status: 'processing', error: null } }
       )
     );
@@ -203,21 +233,11 @@ export async function handleWebhook(rawBody, signature) {
 
   try {
     await processEvent(event);
-    await WebhookEvent.updateOne({ eventId: event.id }, { $set: { status: 'processed' } });
+    await WebhookEvent.updateOne({ eventId }, { $set: { status: 'processed' } });
     return { received: true };
   } catch (err) {
-    await WebhookEvent.updateOne({ eventId: event.id }, { $set: { status: 'failed', error: String(err.message).slice(0, 500) } });
-    logger.error({ err: err.message, eventId: event.id, type: event.type }, 'webhook processing failed');
+    await WebhookEvent.updateOne({ eventId }, { $set: { status: 'failed', error: String(err.message).slice(0, 500) } });
+    logger.error({ err: err.message, eventId, type: event.event }, 'webhook processing failed');
     throw new HttpError(500, 'Webhook processing failed', 'WEBHOOK_FAILED');
   }
-}
-
-/** Fallback used on the checkout success page: syncs from the session the user just completed. */
-export async function syncCheckoutSession(user, sessionId) {
-  const session = await getStripe().checkout.sessions.retrieve(sessionId);
-  if (session.client_reference_id !== String(user._id)) throw badRequest('Session does not belong to you', 'SESSION_MISMATCH');
-  if (session.subscription) {
-    await syncSubscription(typeof session.subscription === 'string' ? session.subscription : session.subscription.id);
-  }
-  return (await User.findById(user._id)).toPublic();
 }

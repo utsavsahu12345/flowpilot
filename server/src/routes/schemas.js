@@ -30,5 +30,10 @@ export const updateWebsiteSchema = z
 export const statusSchema = z.object({ active: z.boolean() });
 
 export const checkoutSchema = z.object({ plan: z.enum(['pro', 'business']) });
-export const syncSessionSchema = z.object({ sessionId: z.string().startsWith('cs_').max(200) });
+export const verifySchema = z.object({
+  razorpay_payment_id: z.string().startsWith('pay_').max(100),
+  razorpay_subscription_id: z.string().startsWith('sub_').max(100),
+  razorpay_signature: z.string().regex(/^[a-f0-9]{64}$/, 'Invalid signature'),
+});
+export const cancelSchema = z.object({ atPeriodEnd: z.boolean().default(true) });
 export const disableSchema = z.object({ disabled: z.boolean() });

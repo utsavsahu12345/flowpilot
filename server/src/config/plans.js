@@ -8,7 +8,7 @@ export const PLANS = {
   free: {
     id: 'free',
     name: 'Free',
-    priceLabel: '$0',
+    priceLabel: '₹0',
     maxSites: 1,
     minIntervalMin: 1440,
     ai: false,
@@ -17,7 +17,7 @@ export const PLANS = {
   pro: {
     id: 'pro',
     name: 'Pro',
-    priceLabel: '$19/mo',
+    priceLabel: '₹1,599/mo',
     maxSites: 10,
     minIntervalMin: 60,
     ai: true,
@@ -26,7 +26,7 @@ export const PLANS = {
   business: {
     id: 'business',
     name: 'Business',
-    priceLabel: '$79/mo',
+    priceLabel: '₹6,599/mo',
     maxSites: Infinity,
     minIntervalMin: 15,
     ai: true,

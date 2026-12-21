@@ -6,18 +6,21 @@ export async function plans(_req, res) {
 }
 
 export async function checkout(req, res) {
-  res.json(await billing.createCheckoutSession(req.user, req.body.plan));
+  res.json(await billing.createCheckout(req.user, req.body.plan));
 }
 
-export async function portal(req, res) {
-  res.json(await billing.createPortalSession(req.user));
+export async function verify(req, res) {
+  res.json({ user: await billing.verifyCheckout(req.user, req.body) });
 }
 
-export async function syncSession(req, res) {
-  res.json({ user: await billing.syncCheckoutSession(req.user, req.body.sessionId) });
+export async function changePlan(req, res) {
+  res.json({ user: await billing.changePlan(req.user, req.body.plan) });
+}
+
+export async function cancel(req, res) {
+  res.json({ user: await billing.cancelSubscription(req.user, { atPeriodEnd: req.body.atPeriodEnd }) });
 }
 
 export async function webhook(req, res) {
-  const result = await billing.handleWebhook(req.body, req.get('stripe-signature'));
-  res.json(result);
+  res.json(await billing.handleWebhook(req.body, req.get('x-razorpay-signature'), req.get('x-razorpay-event-id')));
 }
