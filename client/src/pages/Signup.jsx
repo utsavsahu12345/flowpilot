@@ -1,7 +1,9 @@
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { ArrowRight, Check, Lock, Mail, User } from 'lucide-react';
 import { useAuth } from '../context/AuthContext.jsx';
-import { AuthLayout } from '../components/Layout.jsx';
+import AuthLayout from '../components/AuthLayout.jsx';
+import { IconInput, PasswordInput } from '../components/inputs.jsx';
 import { Alert, Button, Field } from '../components/ui.jsx';
 
 export function validatePassword(pw) {
@@ -9,6 +11,25 @@ export function validatePassword(pw) {
   if (!/[A-Za-z]/.test(pw)) return 'Include a letter';
   if (!/[0-9]/.test(pw)) return 'Include a number';
   return null;
+}
+
+function PasswordRules({ password }) {
+  const rules = [
+    ['8+ characters', password.length >= 8],
+    ['A letter', /[A-Za-z]/.test(password)],
+    ['A number', /[0-9]/.test(password)],
+  ];
+  return (
+    <ul className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+      {rules.map(([label, ok]) => (
+        <li key={label} className={`flex items-center gap-1 ${ok ? 'text-slate-700' : 'text-slate-400'}`}>
+          <Check className={`h-3.5 w-3.5 ${ok ? 'text-[#0aac23]' : 'text-slate-300'}`} aria-hidden="true" />
+          {label}
+          <span className="sr-only">{ok ? '(met)' : '(not met)'}</span>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export default function Signup() {
@@ -39,46 +60,58 @@ export default function Signup() {
   return (
     <AuthLayout
       title="Create your account"
-      subtitle="Start free. Upgrade any time."
+      subtitle="Start free with one website. Upgrade any time."
       footer={
         <>
           Already have an account?{' '}
-          <Link to="/login" className="font-medium text-indigo-600 hover:underline">
+          <Link to="/login" className="font-medium text-indigo-600 hover:text-indigo-700">
             Log in
           </Link>
         </>
       }
     >
-      <form onSubmit={onSubmit} className="space-y-4" noValidate>
+      <form onSubmit={onSubmit} className="space-y-5" noValidate>
         {error && <Alert tone="error">{error}</Alert>}
-        <Field label="Name (optional)" id="name">
-          <input id="name" className="input" autoComplete="name" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+        <Field label="Full name" id="name" hint="Optional">
+          <IconInput icon={User} id="name" autoComplete="name" placeholder="Jane Doe" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
         </Field>
-        <Field label="Email" id="email">
-          <input
+        <Field label="Work email" id="email">
+          <IconInput
+            icon={Mail}
             id="email"
             type="email"
             autoComplete="email"
-            className="input"
+            placeholder="you@company.com"
             required
             value={form.email}
             onChange={(e) => setForm({ ...form, email: e.target.value })}
           />
         </Field>
-        <Field label="Password" id="password" error={touched && pwError} hint="8+ characters with a letter and a number">
-          <input
+        <div>
+          <label htmlFor="password" className="label">
+            Password
+          </label>
+          <PasswordInput
+            icon={Lock}
             id="password"
-            type="password"
             autoComplete="new-password"
-            className="input"
+            placeholder="Create a password"
             required
+            aria-invalid={touched && Boolean(pwError)}
             value={form.password}
             onChange={(e) => setForm({ ...form, password: e.target.value })}
           />
-        </Field>
-        <Button type="submit" className="w-full" loading={pending}>
-          Create account
+          <PasswordRules password={form.password} />
+          {touched && pwError && (
+            <p className="mt-1 text-xs text-rose-600" role="alert">
+              {pwError}
+            </p>
+          )}
+        </div>
+        <Button type="submit" size="lg" className="h-11 w-full" loading={pending}>
+          Create account {!pending && <ArrowRight className="h-4 w-4" aria-hidden="true" />}
         </Button>
+        <p className="text-center text-xs text-slate-400">Free plan · no card required</p>
       </form>
     </AuthLayout>
   );

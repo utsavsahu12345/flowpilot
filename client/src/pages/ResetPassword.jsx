@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { ArrowLeft, Lock } from 'lucide-react';
 import { post } from '../api/client.js';
-import { AuthLayout } from '../components/Layout.jsx';
-import { Alert, Button, Field } from '../components/ui.jsx';
+import AuthLayout from '../components/AuthLayout.jsx';
+import { PasswordInput } from '../components/inputs.jsx';
+import { Alert, Button } from '../components/ui.jsx';
 import { validatePassword } from './Signup.jsx';
 
 export default function ResetPassword() {
@@ -27,23 +29,45 @@ export default function ResetPassword() {
     }
   }
 
+  const back = (
+    <Link to="/login" className="inline-flex items-center gap-1.5 font-medium text-indigo-600 hover:text-indigo-700">
+      <ArrowLeft className="h-4 w-4" aria-hidden="true" /> Back to log in
+    </Link>
+  );
+
   return (
-    <AuthLayout title="Choose a new password">
+    <AuthLayout title="Set a new password" subtitle="Choose a strong password you haven't used before." footer={back}>
       {!token ? (
         <Alert tone="error">
-          This link is missing its token. <Link to="/forgot-password" className="underline">Request a new one</Link>.
+          This link is missing its token.{' '}
+          <Link to="/forgot-password" className="font-medium underline">
+            Request a new one
+          </Link>
+          .
         </Alert>
       ) : (
-        <form onSubmit={onSubmit} className="space-y-4">
+        <form onSubmit={onSubmit} className="space-y-5">
           {state.error && (
             <Alert tone="error">
-              {state.error} <Link to="/forgot-password" className="underline">Request a new link</Link>.
+              {state.error}{' '}
+              <Link to="/forgot-password" className="font-medium underline">
+                Request a new link
+              </Link>
+              .
             </Alert>
           )}
-          <Field label="New password" id="password" error={touched && pwError} hint="8+ characters with a letter and a number">
-            <input id="password" type="password" autoComplete="new-password" className="input" value={password} onChange={(e) => setPassword(e.target.value)} />
-          </Field>
-          <Button type="submit" className="w-full" loading={state.pending}>
+          <div>
+            <label htmlFor="password" className="label">
+              New password
+            </label>
+            <PasswordInput icon={Lock} id="password" autoComplete="new-password" placeholder="8+ characters, a letter and a number" value={password} onChange={(e) => setPassword(e.target.value)} />
+            {touched && pwError && (
+              <p className="mt-1 text-xs text-rose-600" role="alert">
+                {pwError}
+              </p>
+            )}
+          </div>
+          <Button type="submit" size="lg" className="h-11 w-full" loading={state.pending}>
             Update password
           </Button>
         </form>

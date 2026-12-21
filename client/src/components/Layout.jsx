@@ -137,20 +137,3 @@ export default function Layout() {
     </div>
   );
 }
-
-export function AuthLayout({ title, subtitle, children, footer }) {
-  return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-gradient-to-b from-indigo-50/60 via-slate-50 to-slate-50 px-4 py-10">
-      <Link to="/" className="mb-8 flex items-center gap-2.5 text-lg font-semibold tracking-tight">
-        <img src="/favicon.svg" alt="" className="h-9 w-9" /> FlowPilot
-      </Link>
-      <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-        <h1 className="text-xl font-semibold tracking-tight">{title}</h1>
-        {subtitle && <p className="mt-1 text-sm text-slate-500">{subtitle}</p>}
-        <div className="mt-6">{children}</div>
-      </div>
-      {footer && <div className="mt-5 text-sm text-slate-600">{footer}</div>}
-      <p className="mt-10 text-xs text-slate-400">Scheduled website audits with AI suggestions</p>
-    </div>
-  );
-}
