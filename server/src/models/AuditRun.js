@@ -51,5 +51,7 @@ const auditRunSchema = new mongoose.Schema(
 );
 
 auditRunSchema.index({ websiteId: 1, createdAt: -1 });
+// Retention: reports are ~20-60 KB each; keep 90 days of history so storage stays bounded.
+auditRunSchema.index({ createdAt: 1 }, { expireAfterSeconds: 60 * 60 * 24 * 90 });
 
 export const AuditRun = mongoose.model('AuditRun', auditRunSchema);

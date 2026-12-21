@@ -12,7 +12,7 @@ import { logger } from './utils/logger.js';
 
 export function createApp() {
   const app = express();
-  app.set('trust proxy', 1); // behind Render/Vercel proxies: correct client IP for rate limits
+  app.set('trust proxy', env.TRUST_PROXY); // correct client IP for rate limits behind Render/Vercel
   app.disable('x-powered-by');
 
   app.use(helmet());

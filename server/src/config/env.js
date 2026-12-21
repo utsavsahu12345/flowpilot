@@ -7,6 +7,10 @@ const schema = z.object({
   MONGODB_URI: z.string().min(1).default('mongodb://127.0.0.1:27017/flowpilot'),
   CLIENT_URL: z.string().default('http://localhost:5173'),
   CORS_ORIGINS: z.string().default(''),
+  // lax when the SPA reaches the API same-site (Vite proxy / Vercel rewrite); none for direct cross-site calls
+  COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+  // Number of proxy hops in front of Express (Render = 1, Vercel rewrite -> Render = 2)
+  TRUST_PROXY: z.coerce.number().int().min(0).default(1),
 
   JWT_ACCESS_SECRET: z.string().min(16),
   ACCESS_TOKEN_TTL: z.string().default('15m'),

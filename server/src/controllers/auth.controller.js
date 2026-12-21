@@ -4,12 +4,12 @@ import { publicPlans } from '../config/plans.js';
 
 export const REFRESH_COOKIE = 'fp_rt';
 
-// In production the SPA (Vercel) and API (Render) are on different sites, so the refresh
-// cookie must be SameSite=None; Secure. It is httpOnly and scoped to /api/auth only.
+// The SPA reaches the API same-site (Vite proxy in dev, Vercel rewrite in prod), so the refresh
+// cookie can stay SameSite=Lax. It is httpOnly, Secure in production, and scoped to /api/auth.
 const cookieOptions = (expires) => ({
   httpOnly: true,
-  secure: isProd,
-  sameSite: isProd ? 'none' : 'lax',
+  secure: isProd || env.COOKIE_SAMESITE === 'none',
+  sameSite: env.COOKIE_SAMESITE,
   path: '/api/auth',
   expires,
 });
