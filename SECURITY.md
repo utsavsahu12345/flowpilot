@@ -15,8 +15,9 @@
 - **Plan limits are enforced on the server** (site count, interval, AI), not only in the UI.
 
 **Billing**
-- The Stripe webhook signature is verified on the **raw body**, and unsigned or forged events return 400. Events are de-duplicated by id, and state is re-fetched from Stripe rather than trusted from the payload.
-- The server refuses any key that is not `sk_test_`, so the app runs in test mode only. `sync-session` checks that the Checkout session belongs to the calling user.
+- The Razorpay webhook signature (HMAC-SHA256 of the **raw body**) is checked with a constant-time comparison, and unsigned or forged events return 400. Events are de-duplicated by event id, and state is re-fetched from Razorpay rather than trusted from the payload.
+- Checkout success is never trusted from the browser: the payment signature `HMAC(payment_id|subscription_id, key_secret)` is verified on the server, and the subscription must belong to the caller.
+- The server refuses any key id that is not `rzp_test_`, so the app runs in test mode only.
 
 **Crawler (SSRF and abuse)**
 - Only `http`/`https` URLs on ports 80/443 are accepted. IP literals, credentials in URLs, `localhost`, `.local` and `.internal` are rejected.

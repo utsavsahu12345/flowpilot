@@ -1,8 +1,8 @@
 # FlowPilot
 
-FlowPilot is a small subscription SaaS. You sign up, pick a plan (paid in Stripe **test mode**) and add a real website. A **background job** then audits the site on a schedule. A free **Gemini** model reads the audit report and tells you what to fix, and the dashboard shows the run history, the report and the AI suggestions.
+FlowPilot is a small subscription SaaS. You sign up, pick a plan (paid in Razorpay **test mode**) and add a real website. A **background job** then audits the site on a schedule. A free **Gemini** model reads the audit report and tells you what to fix, and the dashboard shows the run history, the report and the AI suggestions.
 
-**Stack:** MongoDB + Mongoose · Express 5 · React 19 (Vite) + Tailwind 4 + TanStack Query · Node 22 · Agenda (Mongo-backed jobs) · Stripe test mode · Google Gemini (free tier)
+**Stack:** MongoDB + Mongoose · Express 5 · React 19 (Vite) + Tailwind 4 + TanStack Query · Node 22 · Agenda (Mongo-backed jobs) · Razorpay test mode · Google Gemini (free tier)
 
 > Live demo: `<your Vercel URL>` · API: `<your Render URL>`. See [Test accounts](#test-accounts).
 > Design decisions and trade-offs: **[DECISIONS.md](DECISIONS.md)** · Security: **[SECURITY.md](SECURITY.md)**
@@ -13,12 +13,12 @@ FlowPilot is a small subscription SaaS. You sign up, pick a plan (paid in Stripe
 
 | Role | Email | Password | Notes |
 |---|---|---|---|
-| Free user | `demo@flowpilot.dev` | `Demo@12345` | Use it to try Stripe checkout and the plan limits |
-| Pro user | `pro@flowpilot.dev` | `Pro@12345` | Complimentary Pro (no Stripe sub), shows AI suggestions immediately |
+| Free user | `demo@flowpilot.dev` | `Demo@12344` | Use it to try Razorpay checkout and the plan limits |
+| Pro user | `pro@flowpilot.dev` | `Pro@12345` | Complimentary Pro (no Razorpay sub), shows AI suggestions immediately |
 | Admin | `admin@flowpilot.dev` | `Admin@12345` | Admin panel: list and disable users |
 
-**Stripe test card:** `4242 4242 4242 4242`, any future expiry, any CVC, any postcode.
-To test a failed payment, use `4000 0000 0000 0341`.
+**Razorpay test card:** `4718 6091 0820 4366` (Visa), any future expiry, any CVV. If a bank/OTP page appears, choose **Success**.
+Failed renewals can be simulated from the Razorpay dashboard (Subscriptions → *Charge now* → failure).
 
 Real sites to try: `https://www.python.org`, `https://edgelinktechnology.com`, `nodejs.org`.
 A made-up domain such as `this-does-not-exist-xyz.com` is rejected before it is saved.
@@ -30,7 +30,7 @@ A made-up domain such as `this-does-not-exist-xyz.com` is rejected before it is 
 ### 1. Prerequisites
 - Node.js **22+** and npm
 - MongoDB, either local (`mongodb://127.0.0.1:27017`) or a free Atlas M0 connection string
-- Optional: the [Stripe CLI](https://docs.stripe.com/stripe-cli) for webhooks, and a free Gemini key from <https://aistudio.google.com/apikey>
+- Optional: a free Razorpay account (test mode), [ngrok](https://ngrok.com) for local webhooks, and a free Gemini key from <https://aistudio.google.com/apikey>
 
 ### 2. Install
 ```bash
@@ -47,14 +47,11 @@ MONGODB_URI=mongodb://127.0.0.1:27017/flowpilot
 JWT_ACCESS_SECRET=<any 32+ char random string>
 AI_PROVIDER=mock            # or: gemini + GEMINI_API_KEY=...
 ```
-Without Stripe keys, everything except checkout works. To enable billing:
-1. In the Stripe dashboard (**test mode**), create two products with **recurring monthly prices**: *Pro* and *Business*. Copy their price IDs into `STRIPE_PRICE_PRO` and `STRIPE_PRICE_BUSINESS`.
-2. Put your `sk_test_...` key in `STRIPE_SECRET_KEY`.
-3. Forward webhooks to the API and copy the `whsec_...` it prints into `STRIPE_WEBHOOK_SECRET`:
-   ```bash
-   stripe listen --forward-to localhost:4000/api/billing/webhook
-   ```
-4. Enable the customer portal once: Dashboard → Settings → Billing → Customer portal (allow plan switching and cancellation).
+Without Razorpay keys, everything except checkout works. To enable billing (Razorpay dashboard in **Test Mode**):
+1. **Account & Settings → API Keys → Generate test key**: put the `rzp_test_...` id in `RAZORPAY_KEY_ID` and the secret in `RAZORPAY_KEY_SECRET`.
+2. **Subscriptions → Plans → Create plan** twice (billing frequency: monthly): *Pro* (₹1,599) and *Business* (₹6,599). Copy the `plan_...` ids into `RAZORPAY_PLAN_PRO` and `RAZORPAY_PLAN_BUSINESS`.
+3. Checkout works locally without a webhook: after payment the browser sends the signed payment response to `/api/billing/verify`, which syncs the plan.
+   To also receive webhooks locally, expose the API (`ngrok http 4000`) and add a webhook in **Account & Settings → Webhooks** with URL `https://<ngrok-host>/api/billing/webhook`, a secret of your choice (also put it in `RAZORPAY_WEBHOOK_SECRET`) and the events listed in the deploy table below.
 
 ### 4. Seed and run
 ```bash
@@ -81,7 +78,7 @@ CI (`.github/workflows/ci.yml`) runs lint, tests and the client build on every p
 | Database | MongoDB Atlas M0 | Create a cluster and allow access from `0.0.0.0/0` (Render IPs are dynamic) |
 | API + worker | Render free web service | *New → Blueprint* from this repo (`render.yaml`). Fill in the `sync: false` env vars. `CLIENT_URL` = your Vercel URL |
 | Web | Vercel | Import the repo with **Root Directory = `client`**. In `client/vercel.json`, replace `YOUR-API.onrender.com` with your Render host |
-| Stripe webhook | Stripe dashboard (test) | Endpoint `https://<render-host>/api/billing/webhook`. Events: `checkout.session.completed`, `customer.subscription.created/updated/deleted`, `invoice.paid`, `invoice.payment_failed`. Put its signing secret in `STRIPE_WEBHOOK_SECRET` |
+| Razorpay webhook | Razorpay dashboard (Test Mode) → Webhooks | URL `https://<render-host>/api/billing/webhook`, a secret of your choice (= `RAZORPAY_WEBHOOK_SECRET`). Events: `subscription.authenticated`, `subscription.activated`, `subscription.charged`, `subscription.updated`, `subscription.pending`, `subscription.halted`, `subscription.cancelled`, `subscription.completed`, `payment.failed` |
 
 Then run the seed once against Atlas: `MONGODB_URI=<atlas uri> npm run seed`.
 
@@ -112,7 +109,7 @@ client/src
 |---|---|---|
 | POST | `/api/auth/register` · `/login` · `/refresh` · `/logout` · `/forgot-password` · `/reset-password` | Auth |
 | GET | `/api/auth/me` | Current user + plans |
-| POST | `/api/billing/checkout` · `/portal` · `/sync-session` · `/webhook` | Stripe |
+| POST | `/api/billing/checkout` · `/verify` · `/change-plan` · `/cancel` · `/webhook` | Razorpay |
 | GET/POST/PATCH/DELETE | `/api/websites[/:id]` | Website CRUD (plan limits enforced) |
 | POST | `/api/websites/:id/status` · `/api/websites/:id/run` | Pause/resume, queue an audit now |
 | GET | `/api/websites/:id/runs` · `/api/runs/:id` | Run history and full report |

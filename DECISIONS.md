@@ -6,7 +6,7 @@ This document covers what I built and what I skipped, the choices behind them, a
 
 **Built (all the "hard parts" are kept)**
 - Email/password auth: bcrypt (cost 12), a 15-minute access JWT, and **rotating, revocable refresh tokens with reuse detection**. Forgot-password uses a time-limited, single-use token. Roles are `user` and `admin`; an admin can list users and disable accounts.
-- **Stripe test-mode billing**: hosted Checkout, Customer Portal for plan changes and cancellation, signature-verified webhooks, de-duplication by event id, and an order-independent state sync.
+- **Razorpay test-mode billing** (Subscriptions): embedded Razorpay Checkout, server-side payment-signature verification, in-app plan change and cancellation (immediately or at period end), HMAC-verified webhooks, de-duplication by event id, and an order-independent state sync.
 - **Server-side plan limits** for site count, schedule interval and AI access, plus a documented **downgrade policy**.
 - **Live URL validation** before saving: parse → DNS → private-IP (SSRF) guard → a real HTTP request.
 - **Website audit**: homepage plus up to 5 internal pages; robots.txt respected; clear User-Agent; timeouts. Covers every minimum check (HTTPS, status, response time, page size, title/meta, headings, alt text, internal-link sample, robots.txt, sitemap.xml, schema.org) and a few more (compression, HSTS, mixed content, viewport, lang, form labels, canonical, noindex). The result is a structured JSON report with category scores, an overall 0–100 score and a list of issues.
@@ -20,13 +20,14 @@ This document covers what I built and what I skipped, the choices behind them, a
 - **PageSpeed Insights** is optional: it runs only when `PSI_API_KEY` is set, otherwise the report marks it `skipped`. A PSI call takes 10–30 s and has its own quota, and the brief allows mocking it.
 - **Real email delivery.** The mailer uses SMTP when configured, otherwise an auto-created Ethereal inbox (the preview URL is logged), otherwise the console.
 - **JavaScript rendering of SPAs.** The crawler reads server HTML (fetch + Cheerio, as the brief suggests). Client-rendered sites will show thin content; a headless browser would fix that, but it does not fit a free instance.
-- **Multi-currency, taxes, proration UI.** Stripe's Portal handles proration.
+- **Multi-currency, taxes, proration UI.** Plans are INR monthly; Razorpay applies its own proration on plan change.
 
 ## 2. Changes from the preferred stack and mocked services
 
 | What | Change | Why | Trade-off |
 |---|---|---|---|
 | Frontend | **Vite + React** instead of Next.js | The whole product sits behind login, so SSR/SEO has nothing to render for anonymous users. A static SPA on Vercel plus an API on Render is simpler to deploy and reason about. The brief lists "React / Next.js". | No server components; first paint waits for the session refresh (one small request). |
+| Payments | **Razorpay** instead of Stripe | Stripe onboarding in India is invite-only, so a Stripe account could not be created. Razorpay gives test keys immediately (KYC is only needed for live mode) and supports recurring subscriptions with signed webhooks. The brief allows any gateway. | No hosted customer portal, so plan change and cancel are built in-app. Checkout is Razorpay's embedded modal, not a hosted page. |
 | Jobs | **Agenda 6** (+ `@agendajs/mongo-backend`) | Mongo-only, so the app needs no Redis service on a free tier. Supports priority, so Business runs go first. | Polling-based (every 5 s) with lock contention at high volume; see §8. |
 | AI | **Gemini** (`@google/genai`, model set by `GEMINI_MODEL`) | Free key, native JSON-schema output. A `mock` provider (`AI_PROVIDER=mock`) gives deterministic output for tests and offline demos. | Free-tier rate limits are handled by retry with backoff. |
 | Tests | **Vitest** instead of Jest | Agenda 6 and the Gemini SDK are ESM-only. Vitest runs ESM natively; Jest needs experimental flags. | None in practice. |
@@ -65,12 +66,19 @@ This document covers what I built and what I skipped, the choices behind them, a
 
 ## 6. How webhook sync works
 
-1. `POST /api/billing/webhook` is mounted **before** `express.json()` with `express.raw()`, so the exact bytes reach `stripe.webhooks.constructEvent(raw, signature, whsec)`. A bad or missing signature returns **400**.
-2. **De-duplication:** the event id is inserted into `WebhookEvent` (unique index). A duplicate delivery returns `{duplicate: true}` without processing. An event whose earlier attempt `failed`, or that has been stuck `processing` for over 5 minutes, may be processed again.
-3. **Order-independent state:** handlers never trust the event payload for state. For every relevant event (`checkout.session.completed`, `customer.subscription.created/updated/deleted`, `invoice.paid`, `invoice.payment_failed`) the server **re-fetches the subscription from Stripe** and writes its *current* status, price and period end to the user. Out-of-order or late events therefore converge on the true state (this is tested).
-4. **Plan mapping:** `active | trialing | past_due` + a known price → that plan. `past_due` keeps the plan while Stripe's dunning retries the card, and the user gets an email plus a dashboard banner. `canceled | unpaid | incomplete_expired` → **free**. When the plan changes, `applyPlanLimits` runs (see the downgrade policy).
-5. If processing fails, the event is marked `failed` and the server returns **500**, so Stripe retries later.
-6. **Fallback:** when the user returns from Checkout, the SPA calls `/billing/sync-session`, which verifies that the session belongs to the user and runs the same sync. The plan updates instantly even if the webhook is a few seconds behind. The webhook remains the source of truth.
+1. **Checkout.** `POST /billing/checkout` creates a Razorpay subscription (`notes.userId` set) and stores its id on the user with status `created`. The plan does **not** change yet. The browser opens Razorpay Checkout for that subscription.
+2. **Payment verification.** Checkout returns `razorpay_payment_id`, `razorpay_subscription_id` and `razorpay_signature`. `POST /billing/verify` recomputes `HMAC-SHA256(payment_id|subscription_id, key_secret)` and compares it in constant time. It also checks that the subscription belongs to the caller, and then syncs. The plan therefore updates instantly even with no webhook (e.g. locally), and the client cannot fake a payment.
+3. **Webhook authenticity.** `POST /api/billing/webhook` is mounted **before** `express.json()` with `express.raw()`. The server recomputes `HMAC-SHA256(raw body, webhook secret)` and compares it in constant time with `X-Razorpay-Signature`. A bad or missing signature returns **400**.
+4. **De-duplication.** The `X-Razorpay-Event-Id` header is inserted into `WebhookEvent` (unique index). A duplicate delivery returns `{duplicate: true}` without processing. An event whose earlier attempt `failed`, or that has been stuck `processing` for over 5 minutes, may be processed again.
+5. **Order-independent state.** Handlers never trust the payload for state. For every relevant event (`subscription.authenticated/activated/charged/updated/pending/halted/cancelled/completed`, `payment.failed`) the server **re-fetches the subscription from Razorpay** and writes its *current* status, plan and period end. Out-of-order or late events therefore converge on the true state (this is tested).
+6. **Plan mapping.**
+   - `authenticated | active | pending` + a known plan id → that plan. `pending` means a renewal charge failed and Razorpay is retrying; the plan stays active during this grace period, and the user gets an email plus a dashboard banner.
+   - `halted | cancelled | completed | expired` → **free**.
+   - `created` (checkout opened but never paid) → no change.
+
+   When the plan changes, `applyPlanLimits` runs (see the downgrade policy).
+7. **Plan change / cancel** go through the Razorpay API (`subscriptions.update` with `schedule_change_at: 'now'`, `subscriptions.cancel` immediately or at cycle end), then the same sync runs. The resulting webhooks are harmless repeats.
+8. If processing fails, the event is marked `failed` and the server returns **500**, so Razorpay retries later.
 
 ## 7. Audit scoring
 
