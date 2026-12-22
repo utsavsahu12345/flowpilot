@@ -55,35 +55,50 @@ const apiError = (err) => {
   return new HttpError(502, `Razorpay: ${msg}`, 'BILLING_PROVIDER_ERROR');
 };
 
+async function openSubscription(user, planId, rzpPlan, extraNotes = {}) {
+  try {
+    return await getRazorpay().subscriptions.create({
+      plan_id: rzpPlan,
+      total_count: 120, // monthly for up to 10 years; cancel any time
+      customer_notify: 1,
+      notes: { userId: String(user._id), plan: planId, ...extraNotes },
+    });
+  } catch (err) {
+    throw apiError(err);
+  }
+}
+
+const checkoutSession = (user, sub, planId) => ({
+  keyId: env.RAZORPAY_KEY_ID,
+  subscriptionId: sub.id,
+  plan: planId,
+  name: 'FlowPilot',
+  prefill: { email: user.email, name: user.name || '' },
+});
+
 export async function createCheckout(user, planId) {
   const rzpPlan = rzpPlanFor(planId);
   if (!rzpPlan) throw badRequest('Unknown plan', 'UNKNOWN_PLAN');
   if (user.subscription && PAID.has(user.subscription.status)) {
     throw conflict('You already have an active subscription. Use "Change plan" instead.', 'ALREADY_SUBSCRIBED');
   }
-  let sub;
-  try {
-    sub = await getRazorpay().subscriptions.create({
-      plan_id: rzpPlan,
-      total_count: 120, // monthly for up to 10 years; cancel any time
-      customer_notify: 1,
-      notes: { userId: String(user._id), plan: planId },
-    });
-  } catch (err) {
-    throw apiError(err);
-  }
+  const sub = await openSubscription(user, planId, rzpPlan);
   // Remember the pending subscription so webhooks/verification can map it to this user.
   await User.updateOne(
     { _id: user._id },
     { $set: { subscription: { id: sub.id, status: sub.status, planId: rzpPlan, cancelAtPeriodEnd: false } } }
   );
-  return {
-    keyId: env.RAZORPAY_KEY_ID,
-    subscriptionId: sub.id,
-    plan: planId,
-    name: 'FlowPilot',
-    prefill: { email: user.email, name: user.name || '' },
-  };
+  return checkoutSession(user, sub, planId);
+}
+
+/** Cancels the subscription a paid replacement supersedes. Best effort: it may already be gone. */
+async function cancelReplaced(oldId, newId) {
+  try {
+    await getRazorpay().subscriptions.cancel(oldId, false);
+    logger.info({ oldId, newId }, 'replaced subscription cancelled');
+  } catch (err) {
+    logger.warn({ oldId, newId, err: err?.error?.description || err?.message }, 'could not cancel replaced subscription');
+  }
 }
 
 /**
@@ -109,7 +124,9 @@ export async function syncSubscription(subscriptionId) {
   // 'created' (checkout opened but not paid) leaves the plan unchanged.
 
   const previousPlan = user.plan;
+  const previousSubId = user.subscription?.id;
   user.plan = newPlan;
+  if (user.pendingSubscriptionId === sub.id && PAID.has(sub.status)) user.pendingSubscriptionId = undefined;
   user.subscription = {
     id: sub.id,
     status: sub.status,
@@ -121,6 +138,11 @@ export async function syncSubscription(subscriptionId) {
   user.billingSyncedAt = new Date();
   await user.save();
 
+  // A paid replacement (plan change on a UPI mandate) supersedes the old subscription: stop it so
+  // the customer is not charged twice. Runs from verify or the webhook, whichever arrives first.
+  const replaces = sub.notes?.replaces;
+  if (replaces && replaces !== sub.id && PAID.has(sub.status) && previousSubId === replaces) await cancelReplaced(replaces, sub.id);
+
   if (previousPlan !== newPlan) {
     const limits = await applyPlanLimits(user._id, newPlan);
     logger.info({ userId: String(user._id), from: previousPlan, to: newPlan, ...limits }, 'plan changed');
@@ -128,11 +150,33 @@ export async function syncSubscription(subscriptionId) {
   return user;
 }
 
+/**
+ * Fallback when the checkout signature does not match our key secret (for example right after
+ * a secret rotation in the Razorpay dashboard). Asks Razorpay directly: the payment must be
+ * captured/authorized and must belong to an invoice of this exact subscription. The answer comes
+ * from Razorpay's API, never from the browser, so it cannot be forged.
+ */
+async function confirmPaymentWithRazorpay(paymentId, subscriptionId) {
+  try {
+    const rzp = getRazorpay();
+    const payment = await rzp.payments.fetch(paymentId);
+    if (!['captured', 'authorized'].includes(payment?.status) || !payment.invoice_id) return false;
+    const invoice = await rzp.invoices.fetch(payment.invoice_id);
+    return invoice?.subscription_id === subscriptionId;
+  } catch (err) {
+    logger.warn({ err: err?.error?.description || err?.message, paymentId }, 'razorpay payment lookup failed');
+    return false;
+  }
+}
+
 /** Called by the browser after Razorpay Checkout succeeds. Signature = HMAC(payment_id|subscription_id, key_secret). */
 export async function verifyCheckout(user, { razorpay_payment_id, razorpay_subscription_id, razorpay_signature }) {
-  const ok = verifyHmac(`${razorpay_payment_id}|${razorpay_subscription_id}`, razorpay_signature, env.RAZORPAY_KEY_SECRET);
+  const ours = user.subscription?.id === razorpay_subscription_id || (user.pendingSubscriptionId && user.pendingSubscriptionId === razorpay_subscription_id);
+  if (!ours) throw badRequest('Subscription does not belong to you', 'SUBSCRIPTION_MISMATCH');
+  const ok =
+    verifyHmac(`${razorpay_payment_id}|${razorpay_subscription_id}`, razorpay_signature, env.RAZORPAY_KEY_SECRET) ||
+    (await confirmPaymentWithRazorpay(razorpay_payment_id, razorpay_subscription_id));
   if (!ok) throw badRequest('Payment signature verification failed', 'BAD_SIGNATURE');
-  if (user.subscription?.id !== razorpay_subscription_id) throw badRequest('Subscription does not belong to you', 'SUBSCRIPTION_MISMATCH');
   await syncSubscription(razorpay_subscription_id);
   return (await User.findById(user._id)).toPublic();
 }
@@ -145,11 +189,19 @@ export async function changePlan(user, planId) {
   try {
     await getRazorpay().subscriptions.update(user.subscription.id, { plan_id: rzpPlan, schedule_change_at: 'now', customer_notify: 1 });
   } catch (err) {
-    throw apiError(err);
+    if (!cannotUpdateInPlace(err)) throw apiError(err);
+    // UPI mandates are for a fixed amount, so Razorpay refuses to change the plan. Open a new
+    // subscription for the new plan instead; the old one is cancelled only once this is paid.
+    const sub = await openSubscription(user, planId, rzpPlan, { replaces: user.subscription.id });
+    await User.updateOne({ _id: user._id }, { $set: { pendingSubscriptionId: sub.id } });
+    return { checkout: checkoutSession(user, sub, planId) };
   }
   await syncSubscription(user.subscription.id);
-  return (await User.findById(user._id)).toPublic();
+  return { user: (await User.findById(user._id)).toPublic() };
 }
+
+// Razorpay: "subscriptions cannot be updated when payment mode is upi" (also emandate/nach).
+const cannotUpdateInPlace = (err) => /cannot be updated when payment mode/i.test(err?.error?.description || err?.message || '');
 
 /** atPeriodEnd=true keeps the plan until the paid period ends; false downgrades right away. */
 export async function cancelSubscription(user, { atPeriodEnd = true } = {}) {

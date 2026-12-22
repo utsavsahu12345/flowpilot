@@ -39,9 +39,18 @@ export default function Billing() {
     onSuccess: () => afterPlanChange((u) => `You're on the ${u.plan.toUpperCase()} plan. Thanks!`),
     onError: (err) => setBanner(err.dismissed ? { tone: 'warning', text: 'Checkout was closed. You have not been charged.' } : null),
   });
+  // Card subscriptions change in place. UPI mandates cannot, so the server answers with a checkout
+  // for a replacement subscription; the old one is cancelled once the new one is paid.
   const changePlan = useMutation({
-    mutationFn: (plan) => post('/billing/change-plan', { plan }),
+    mutationFn: async (plan) => {
+      const res = await post('/billing/change-plan', { plan });
+      if (!res.checkout) return res;
+      const paid = await openSubscriptionCheckout({ ...res.checkout, description: `Switch to ${plan.toUpperCase()} (test mode)` });
+      setBanner({ tone: 'info', text: 'Payment received. Switching your plan…' });
+      return post('/billing/verify', paid);
+    },
     onSuccess: () => afterPlanChange((u) => `Plan changed to ${u.plan.toUpperCase()}.`),
+    onError: (err) => setBanner(err.dismissed ? { tone: 'warning', text: 'Checkout was closed. Your current plan is unchanged.' } : null),
   });
   const cancel = useMutation({
     mutationFn: (atPeriodEnd) => post('/billing/cancel', { atPeriodEnd }),
@@ -55,7 +64,7 @@ export default function Billing() {
 
   const sub = user.subscription;
   const hasPaidSub = sub && PAID.includes(sub.status);
-  const error = (!checkout.error?.dismissed && checkout.error) || changePlan.error || cancel.error;
+  const error = (!checkout.error?.dismissed && checkout.error) || (!changePlan.error?.dismissed && changePlan.error) || cancel.error;
   const busy = checkout.isPending || changePlan.isPending || cancel.isPending;
 
   return (
@@ -142,7 +151,7 @@ export default function Billing() {
             );
           }
           return (
-            <Card key={p.id} className={`flex flex-col p-6 ${current ? 'ring-2 ring-indigo-500' : ''}`}>
+            <Card key={p.id} className={`flex flex-col p-5 sm:p-6 ${current ? 'ring-2 ring-indigo-500' : ''}`}>
               <div className="flex items-center justify-between">
                 <h2 className="text-lg font-semibold">{p.name}</h2>
                 {current && <Badge tone="indigo">Current</Badge>}
@@ -169,7 +178,7 @@ export default function Billing() {
       <Card className="mt-6 p-5 text-sm text-slate-600">
         <p className="font-medium text-slate-800">Razorpay test payment details</p>
         <p className="mt-1">
-          Card <code className="rounded bg-slate-100 px-1">4718 6091 0820 4366</code> (Visa), any future expiry, any CVV. If an OTP or bank page appears,
+          Card <code className="rounded bg-slate-100 px-1 whitespace-nowrap">4718 6091 0820 4366</code> (Visa), any future expiry, any CVV. If an OTP or bank page appears,
           choose <strong>Success</strong>.
         </p>
         <p className="mt-2 text-xs text-slate-500">

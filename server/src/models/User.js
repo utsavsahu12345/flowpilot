@@ -21,6 +21,10 @@ const userSchema = new mongoose.Schema(
     disabled: { type: Boolean, default: false },
     plan: { type: String, enum: ['free', 'pro', 'business'], default: 'free' },
     subscription: { type: subscriptionSchema, default: undefined },
+    // A replacement subscription opened in checkout but not paid yet (plan change on a UPI
+    // mandate, which Razorpay cannot update in place). The current subscription stays in
+    // `subscription` until the replacement is paid, so abandoning checkout changes nothing.
+    pendingSubscriptionId: String,
     // When billing state was last synced from Razorpay.
     billingSyncedAt: Date,
   },

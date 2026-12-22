@@ -156,6 +156,75 @@ describe('checkout flow', () => {
     expect(ok.body.user.plan).toBe('pro');
   });
 
+  it('falls back to asking Razorpay when the signature does not match (e.g. rotated secret)', async () => {
+    const { token, user } = await signup('f@example.com');
+    const { body } = await request(app).post('/api/billing/checkout').set('Authorization', `Bearer ${token}`).send({ plan: 'pro' });
+    const subId = body.subscriptionId;
+    sub(subId, { status: 'active', plan: 'plan_pro_test', notes: { userId: user.id } });
+    const payments = { pay_good: { status: 'captured', invoice_id: 'inv_1' }, pay_other: { status: 'captured', invoice_id: 'inv_2' } };
+    const invoices = { inv_1: { subscription_id: subId }, inv_2: { subscription_id: 'sub_someone_else' } };
+    fakeRzp.payments = { fetch: async (id) => payments[id] };
+    fakeRzp.invoices = { fetch: async (id) => invoices[id] };
+    const verify = (payment) =>
+      request(app)
+        .post('/api/billing/verify')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ razorpay_payment_id: payment, razorpay_subscription_id: subId, razorpay_signature: hmac('x', 'rotated') });
+    try {
+      const other = await verify('pay_other'); // paid, but for another subscription
+      expect(other.status).toBe(400);
+      expect((await User.findById(user.id)).plan).toBe('free');
+      const good = await verify('pay_good');
+      expect(good.status).toBe(200);
+      expect(good.body.user.plan).toBe('pro');
+    } finally {
+      delete fakeRzp.payments;
+      delete fakeRzp.invoices;
+    }
+  });
+
+  it('UPI subscriptions switch plan through a paid replacement; the old one is cancelled only after payment', async () => {
+    const { token, user } = await signup('upi@example.com');
+    await linkSub(user.id, 'sub_upi');
+    sub('sub_upi', { plan: 'plan_pro_test', notes: { userId: user.id } });
+    await signed(evt('subscription.activated', subs.get('sub_upi')), 'evt_upi');
+    const update = fakeRzp.subscriptions.update;
+    fakeRzp.subscriptions.update = async () => {
+      throw { statusCode: 400, error: { description: 'subscriptions cannot be updated when payment mode is upi' } };
+    };
+    try {
+      const res = await request(app).post('/api/billing/change-plan').set('Authorization', `Bearer ${token}`).send({ plan: 'business' });
+      expect(res.status).toBe(200);
+      const newId = res.body.checkout.subscriptionId;
+      expect(newId).not.toBe('sub_upi');
+      expect(calls.find((c) => c[0] === 'create')[1].notes.replaces).toBe('sub_upi');
+      // Not paid yet: still on Pro, old subscription untouched.
+      let u = await User.findById(user.id);
+      expect(u.plan).toBe('pro');
+      expect(u.subscription.id).toBe('sub_upi');
+      expect(calls.some((c) => c[0] === 'cancel')).toBe(false);
+
+      sub(newId, { status: 'active', plan: 'plan_business_test', notes: { userId: user.id, replaces: 'sub_upi' } });
+      const payment = 'pay_upi1';
+      const ok = await request(app)
+        .post('/api/billing/verify')
+        .set('Authorization', `Bearer ${token}`)
+        .send({ razorpay_payment_id: payment, razorpay_subscription_id: newId, razorpay_signature: hmac(`${payment}|${newId}`, KEY_SECRET) });
+      expect(ok.status).toBe(200);
+      expect(ok.body.user.plan).toBe('business');
+      u = await User.findById(user.id);
+      expect(u.subscription.id).toBe(newId);
+      expect(u.pendingSubscriptionId).toBeUndefined();
+      expect(calls).toContainEqual(['cancel', 'sub_upi', false]);
+
+      // The old subscription's "cancelled" webhook must not downgrade the user.
+      await signed(evt('subscription.cancelled', subs.get('sub_upi')), 'evt_upi_cancel');
+      expect((await User.findById(user.id)).plan).toBe('business');
+    } finally {
+      fakeRzp.subscriptions.update = update;
+    }
+  });
+
   it('change plan and cancel now go through Razorpay and re-sync', async () => {
     const { token, user } = await signup('ch@example.com');
     await linkSub(user.id, 'sub_9');

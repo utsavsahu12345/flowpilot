@@ -14,7 +14,8 @@ export async function verify(req, res) {
 }
 
 export async function changePlan(req, res) {
-  res.json({ user: await billing.changePlan(req.user, req.body.plan) });
+  // { user } when Razorpay changed the plan in place, { checkout } when the customer must pay a replacement.
+  res.json(await billing.changePlan(req.user, req.body.plan));
 }
 
 export async function cancel(req, res) {
