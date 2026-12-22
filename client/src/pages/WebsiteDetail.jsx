@@ -72,15 +72,17 @@ export default function WebsiteDetail() {
       </Link>
       <PageHeader
         title={
-          <span className="flex items-center gap-3">
+          <span className="flex min-w-0 items-center gap-3">
             <SiteAvatar host={w.host} />
-            <span className="truncate">{w.name}</span>
-            <StatusBadge {...healthOf(w)} />
+            <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="min-w-0 break-all">{w.name}</span>
+              <StatusBadge {...healthOf(w)} />
+            </span>
           </span>
         }
         subtitle={
-          <span className="flex flex-wrap items-center gap-2 sm:pl-[52px]">
-            <a href={w.url} target="_blank" rel="noreferrer noopener" className="text-indigo-600 hover:underline">
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 sm:pl-[52px]">
+            <a href={w.url} target="_blank" rel="noreferrer noopener" className="min-w-0 break-all text-indigo-600 hover:underline">
               {w.url}
             </a>
             <span>· {intervalLabel(w.intervalMin)}</span>

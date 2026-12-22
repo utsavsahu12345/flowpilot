@@ -10,12 +10,12 @@ import { intervalLabel, timeAgo } from '../lib/format.js';
 
 function StatTile({ label, value, detail, loading }) {
   return (
-    <div className="rounded-xl border border-slate-200 bg-white px-5 py-4 shadow-sm">
-      <p className="text-sm text-slate-500">{label}</p>
+    <div className="min-w-0 rounded-xl border border-slate-200 bg-white px-4 py-3 shadow-sm sm:px-5 sm:py-4">
+      <p className="truncate text-xs text-slate-500 sm:text-sm">{label}</p>
       {loading ? (
         <Skeleton className="mt-2 h-8 w-16" />
       ) : (
-        <p className="mt-1 truncate text-[28px] leading-9 font-semibold tracking-tight text-slate-900">{value}</p>
+        <p className="mt-1 truncate text-2xl leading-8 font-semibold tracking-tight text-slate-900 sm:text-[28px] sm:leading-9">{value}</p>
       )}
       <p className="mt-0.5 truncate text-xs text-slate-500">{detail}</p>
     </div>
@@ -73,7 +73,7 @@ function WebsiteRow({ site, onToggle }) {
     );
   }
   return (
-    <li className={`group relative px-5 py-4 transition hover:bg-slate-50/80 ${GRID}`}>
+    <li className={`group relative px-4 py-4 transition hover:bg-slate-50/80 sm:px-5 ${GRID}`}>
       <div className="flex min-w-0 items-center gap-4">
         <SiteAvatar host={site.host} />
         <div className="min-w-0">

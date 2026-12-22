@@ -39,7 +39,7 @@ function Suggestions({ run, plan }) {
   }
   if (run.aiStatus === 'pending' || run.aiStatus === 'running') {
     return (
-      <div className="flex items-center justify-center gap-3 py-8 text-slate-600" role="status">
+      <div className="flex flex-wrap items-center justify-center gap-3 py-8 text-center text-slate-600" role="status">
         <Spinner /> The AI is reading the audit report…
         {run.aiError && <span className="text-xs text-amber-600">(retrying: {run.aiError})</span>}
       </div>
@@ -103,7 +103,7 @@ function Issues({ report }) {
           </div>
           <div className="min-w-0">
             <p className="text-sm font-medium text-slate-900">{i.title}</p>
-            <p className="text-xs text-slate-500">Found: {String(i.found)}</p>
+            <p className="text-xs wrap-break-word text-slate-500">Found: {String(i.found)}</p>
             <p className="mt-1 text-sm text-slate-600">{i.recommendation}</p>
           </div>
         </li>
@@ -114,7 +114,37 @@ function Issues({ report }) {
 
 function Pages({ report }) {
   return (
-    <div className="-mx-4 overflow-x-auto sm:mx-0">
+    <div>
+      {/* Phones: stacked cards; the 6-column table needs more width */}
+      <ul className="space-y-3 md:hidden">
+        {report.pages.map((p) => (
+          <li key={p.url} className="rounded-lg border border-slate-200 p-3">
+            <p className="truncate text-sm font-medium text-slate-800">{p.title || '(no title)'}</p>
+            <p className="text-xs break-all text-slate-500">{p.url}</p>
+            <dl className="mt-2 grid grid-cols-3 gap-2 text-xs">
+              {[
+                ['Status', p.status],
+                ['Time', `${p.elapsedMs} ms`],
+                ['Size', `${Math.round(p.bytes / 1024)} KB`],
+                ['H1', p.h1Count],
+                ['Imgs w/o alt', `${p.imagesMissingAlt}/${p.imageCount}`],
+              ].map(([k, v]) => (
+                <div key={k}>
+                  <dt className="text-slate-400">{k}</dt>
+                  <dd className="font-medium text-slate-700">{v}</dd>
+                </div>
+              ))}
+            </dl>
+          </li>
+        ))}
+        {report.failedPages?.map((p) => (
+          <li key={p.url} className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+            <p className="break-all">{p.url}</p>
+            <p className="mt-1 font-medium">{p.error || `HTTP ${p.status}`}</p>
+          </li>
+        ))}
+      </ul>
+      <div className="hidden overflow-x-auto md:block">
       <table className="min-w-full text-left text-sm">
         <thead className="text-xs text-slate-500 uppercase">
           <tr>
@@ -152,7 +182,8 @@ function Pages({ report }) {
           ))}
         </tbody>
       </table>
-      <div className="mt-4 grid gap-2 px-4 text-xs text-slate-500 sm:grid-cols-3 sm:px-0">
+      </div>
+      <div className="mt-4 grid gap-2 text-xs text-slate-500 sm:grid-cols-3">
         <span>robots.txt: {report.robots.found ? 'found' : 'missing'}</span>
         <span>sitemap.xml: {report.sitemap.found ? `${report.sitemap.urlCount} URLs` : 'missing'}</span>
         <span>PageSpeed: {report.psi?.status === 'ok' ? `${report.psi.performanceScore}/100 (LCP ${report.psi.lcpMs} ms)` : report.psi?.status}</span>
@@ -169,7 +200,7 @@ function Checks({ report }) {
           <span aria-hidden="true" className={c.score === 1 ? 'text-emerald-600' : c.score > 0 ? 'text-amber-500' : 'text-rose-600'}>
             {c.score === 1 ? '✓' : c.score > 0 ? '◐' : '✗'}
           </span>
-          <span className="text-slate-700">
+          <span className="min-w-0 wrap-break-word text-slate-700">
             {c.title} <span className="text-xs text-slate-400">({String(c.value)})</span>
           </span>
         </li>
@@ -219,7 +250,7 @@ export default function RunReport({ run, plan }) {
               </p>
             </div>
           </div>
-          <div className="grid grid-cols-4 gap-2 sm:gap-4">
+          <div className="grid grid-cols-2 gap-x-8 gap-y-4 sm:grid-cols-4 sm:gap-4">
             {Object.entries(r.categories).map(([k, v]) => (
               <ScoreRing key={k} score={v.score} size={64} label={CATEGORY_LABEL[k] || k} />
             ))}

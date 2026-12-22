@@ -43,7 +43,7 @@ export default function Admin() {
           setSearch(q.trim());
         }}
       >
-        <input className="input max-w-xs" placeholder="Search by email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users by email" />
+        <input className="input min-w-0 flex-1 sm:max-w-xs sm:flex-none" placeholder="Search by email" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Search users by email" />
         <Button type="submit" variant="secondary">
           Search
         </Button>
@@ -62,7 +62,48 @@ export default function Admin() {
         <p className="card p-8 text-center text-sm text-slate-500">No users match "{search}".</p>
       ) : (
         <>
-          <div className="card overflow-x-auto">
+          {/* Phones: one card per user instead of a 7-column table */}
+          <ul className="space-y-3 md:hidden">
+            {users.data.users.map((u) => (
+              <li key={u.id} className={`card p-4 ${u.pending ? 'opacity-60' : ''}`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-medium text-slate-800">{u.name || '—'}</p>
+                    <p className="text-xs break-all text-slate-500">{u.email}</p>
+                  </div>
+                  {u.disabled ? <Badge tone="red">disabled</Badge> : <Badge tone="green">active</Badge>}
+                </div>
+                <dl className="mt-3 grid grid-cols-3 gap-2 text-xs">
+                  <div>
+                    <dt className="text-slate-400">Role</dt>
+                    <dd className="mt-0.5 text-slate-700">{u.role === 'admin' ? <Badge tone="indigo">admin</Badge> : 'user'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400">Plan</dt>
+                    <dd className="mt-0.5 text-slate-700 capitalize">{u.plan}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-slate-400">Sites</dt>
+                    <dd className="mt-0.5 text-slate-700">{u.websiteCount}</dd>
+                  </div>
+                </dl>
+                <div className="mt-3 flex items-center justify-between gap-3 border-t border-slate-100 pt-3">
+                  <span className="text-xs text-slate-500">Joined {formatDateTime(u.createdAt)}</span>
+                  {u.id !== me.id && (
+                    <Button
+                      size="sm"
+                      variant={u.disabled ? 'secondary' : 'danger'}
+                      disabled={u.pending}
+                      onClick={() => setDisabled.mutate({ id: u.id, disabled: !u.disabled })}
+                    >
+                      {u.disabled ? 'Enable' : 'Disable'}
+                    </Button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+          <div className="card hidden overflow-x-auto md:block">
             <table className="min-w-full text-left text-sm">
               <thead className="border-b border-slate-100 text-xs text-slate-500 uppercase">
                 <tr>
@@ -104,7 +145,7 @@ export default function Admin() {
               </tbody>
             </table>
           </div>
-          <div className="mt-4 flex items-center justify-between text-sm text-slate-600">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
             <span>
               {users.data.total} users · page {users.data.page} of {users.data.pages}
             </span>
