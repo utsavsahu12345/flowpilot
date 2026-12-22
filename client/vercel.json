@@ -1,6 +1,6 @@
 {
   "rewrites": [
-    { "source": "/api/:path*", "destination": "https://YOUR-API.onrender.com/api/:path*" },
+    { "source": "/api/:path*", "destination": "https://flowpilot-api-m3rr.onrender.com/api/:path*" },
     { "source": "/(.*)", "destination": "/index.html" }
   ]
 }
